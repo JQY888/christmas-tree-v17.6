@@ -51,6 +51,39 @@
   #upload svg{width:15px;height:15px;fill:#f6e7c9;opacity:.9;}
   #file{display:none;}
 
+  #gesture{
+    position:absolute;right:16px;bottom:64px;pointer-events:auto;
+    display:flex;align-items:center;gap:7px;
+    padding:9px 15px;border-radius:999px;cursor:pointer;
+    background:linear-gradient(135deg,rgba(247,195,214,.16),rgba(233,207,154,.16));
+    border:1px solid rgba(247,195,214,.5);
+    color:#f6e7c9;font-size:12.5px;letter-spacing:.14em;
+    box-shadow:0 0 18px rgba(247,195,214,.26),inset 0 0 12px rgba(233,207,154,.14);
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+    transition:transform .18s ease,box-shadow .18s ease;
+    user-select:none;-webkit-user-select:none;
+  }
+  #gesture:active{transform:scale(.95);}
+  #gesture.on{border-color:rgba(247,195,214,.95);box-shadow:0 0 24px rgba(247,195,214,.5);}
+  #gesture svg{width:15px;height:15px;fill:none;stroke:#f6e7c9;stroke-width:1.7;stroke-linecap:round;}
+
+  #camWrap{
+    position:absolute;left:16px;bottom:16px;width:152px;height:114px;
+    border-radius:14px;overflow:hidden;display:none;
+    border:1px solid rgba(245,210,152,.55);
+    box-shadow:0 0 20px rgba(233,207,154,.3);
+    background:#000;pointer-events:none;
+  }
+  #camWrap.show{display:block;}
+  #cam{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block;}
+  #camOverlay{position:absolute;inset:0;width:100%;height:100%;}
+  #gStatus{
+    position:absolute;left:16px;bottom:134px;max-width:44vw;
+    font-size:10.5px;line-height:1.5;color:rgba(246,231,201,.78);
+    letter-spacing:.06em;text-shadow:0 0 8px #000;pointer-events:none;display:none;
+  }
+  #gStatus.show{display:block;}
+
   @media (max-width: 520px){
     .title{letter-spacing:.26em;font-size:clamp(16px,5vw,22px);}
     .sub{letter-spacing:.34em;font-size:10px;}
@@ -58,6 +91,10 @@
     .hint{bottom:13.5vh;font-size:11px;letter-spacing:.12em;}
     #upload{right:12px;bottom:calc(12px + env(safe-area-inset-bottom));
       padding:8px 13px;font-size:11.5px;letter-spacing:.1em;}
+    #gesture{right:12px;bottom:calc(56px + env(safe-area-inset-bottom));
+      padding:8px 13px;font-size:11.5px;letter-spacing:.1em;}
+    #camWrap{width:112px;height:84px;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));}
+    #gStatus{left:12px;bottom:calc(104px + env(safe-area-inset-bottom));max-width:52vw;font-size:10px;}
   }
 </style>
 </head>
@@ -66,8 +103,17 @@
 <div id="ui">
   <div class="title">MERRY CHRISTMAS</div>
   <div class="sub">2026 · 圣诞快乐</div>
-  <div class="hint" id="hint">拖拽旋转 · 倾斜手机 · 点一下点亮</div>
+  <div class="hint" id="hint">拖拽旋转 · 前置摄像头手势 · 点一下点亮</div>
   <div class="brand">CHRISTMAS TREE · CHAMPAGNE EDITION</div>
+  <div id="gesture">
+    <svg viewBox="0 0 24 24"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5V4a1.5 1.5 0 0 1 3 0v7m0-1V6a1.5 1.5 0 0 1 3 0v7.5c0 4-2.2 7.5-6.5 7.5S5 17.5 5 13.5V9.5a1.5 1.5 0 0 1 3 0V12"/></svg>
+    <span id="gLabel">开启手势控制</span>
+  </div>
+  <div id="gStatus"></div>
+  <div id="camWrap">
+    <video id="cam" playsinline muted autoplay></video>
+    <canvas id="camOverlay"></canvas>
+  </div>
   <div id="upload">
     <svg viewBox="0 0 24 24"><path d="M12 3v10m0 0a3 3 0 1 0 0.001 0M12 13l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke="#f6e7c9" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
     上传照片做挂饰
@@ -227,11 +273,16 @@
     const dt = Math.min(60, now-last)/16.667;
     last = now;
 
-    // 自动旋转 + 拖拽惯性
+    // 自动旋转 + 拖拽惯性（手势接管时由手势驱动）
+    if(gOn){
+      velY += (gVel - velY) * 0.22;
+      rotX += (gTilt - rotX) * 0.07;
+      if(gZoom !== null) zoom += (gZoom - zoom) * 0.07;
+    }
     targetVel = 0.0028 + velY;
     rotY += targetVel * dt;
     velY *= 0.94;
-    rotX += (0 - rotX)*0.004*dt; // 缓慢回正
+    if(!gOn) rotX += (0 - rotX)*0.004*dt; // 缓慢回正
 
     // 背景：深邃紫黑 + 顶部极光渐变
     ctx.fillStyle = '#07030c';
@@ -481,6 +532,7 @@
   // 重力感应 / 倾斜（手势交互之二）
   let tiltBase = null;
   window.addEventListener('deviceorientation', (e)=>{
+    if(gOn) return;              // 手势接管时忽略重力感应
     if(e.gamma==null) return;
     const g = e.gamma; // -90..90 左右倾斜
     if(tiltBase==null) tiltBase = g;
@@ -510,10 +562,273 @@
     fileInput.value='';
   });
 
+  // ===== 前置摄像头手势控制（本地模型，点击后按需加载）=====
+  const gBtn = document.getElementById('gesture');
+  const gLabel = document.getElementById('gLabel');
+  const gStatusEl = document.getElementById('gStatus');
+  const camWrap = document.getElementById('camWrap');
+  const video = document.getElementById('cam');
+  const overlay = document.getElementById('camOverlay');
+  const oCtx = overlay.getContext('2d');
+
+  let landmarker = null, camStream = null, gOn = false;
+  let gVel = 0, gTilt = 0, gZoom = null;
+  let gLastDetect = 0, gRaf = 0, gLoading = false;
+  let lastLm = null;
+  const sm = { x:0.5, y:0.5, pinch:0.5 };
+
+  const HAND_EDGES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
+    [5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
+  function gSay(txt){ gStatusEl.textContent = txt; gStatusEl.classList.add('show'); }
+  function setLabel(txt){ gLabel.textContent = txt; }
+
+  function syncOverlay(){
+    const r = camWrap.getBoundingClientRect();
+    const d = Math.min(window.devicePixelRatio || 1, 2);
+    overlay.width = Math.max(1, Math.round(r.width * d));
+    overlay.height = Math.max(1, Math.round(r.height * d));
+  }
+
+  function stopCamera(){
+    if(camStream){ camStream.getTracks().forEach(t => { try{ t.stop(); }catch(e){} }); camStream = null; }
+    try{ video.srcObject = null; }catch(e){}
+  }
+
+  function stopGesture(){
+    gOn = false; gVel = 0; gTilt = 0; gZoom = null; lastLm = null;
+    simpleMode = false; lastBox = null;
+    gBtn.classList.remove('on');
+    setLabel('开启手势控制');
+    stopCamera();
+    camWrap.classList.remove('show');
+    gStatusEl.classList.remove('show');
+    if(gRaf){ cancelAnimationFrame(gRaf); gRaf = 0; }
+    oCtx.clearRect(0,0,overlay.width,overlay.height);
+  }
+
+  async function startGesture(){
+    if(gLoading) return;
+    gLoading = true;
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      gLoading = false; gSay('当前环境不支持摄像头，请用 HTTPS 打开'); return;
+    }
+    setLabel('正在连接摄像头…');
+    gSay('请在弹窗中点击「允许」使用前置摄像头');
+
+    let stream = null;
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({
+        video:{ facingMode:'user', width:{ideal:640}, height:{ideal:480}, frameRate:{ideal:30} },
+        audio:false
+      });
+    }catch(err){
+      gLoading = false; setLabel('开启手势控制');
+      const n = (err && err.name) || '';
+      let msg = '摄像头开启失败';
+      if(n === 'NotAllowedError') msg = '摄像头权限被拒绝：请在地址栏/设置里允许摄像头后重试';
+      else if(n === 'NotFoundError' || n === 'OverconstrainedError') msg = '没有检测到可用摄像头';
+      else if(n === 'NotReadableError') msg = '摄像头被其他应用占用，请关闭后重试';
+      gSay(msg);
+      return;
+    }
+
+    camStream = stream;
+    video.srcObject = stream;
+    try{ await video.play(); }catch(e){}
+    camWrap.classList.add('show');
+    syncOverlay();
+
+    setLabel('加载手势模型…');
+    gSay('首次需下载约 17MB 模型，请稍等…');
+
+    try{
+      if(!landmarker){
+        const mod = await import('./vision_bundle.js');
+        const fileset = await mod.FilesetResolver.forVisionTasks('.');
+        const base = { modelAssetPath:'./hand_landmarker.task', delegate:'GPU' };
+        const opts = { baseOptions: base, runningMode:'VIDEO', numHands:1,
+          minHandDetectionConfidence:0.55, minHandPresenceConfidence:0.55, minTrackingConfidence:0.55 };
+        try{
+          landmarker = await mod.HandLandmarker.createFromOptions(fileset, opts);
+        }catch(e1){
+          base.delegate = 'CPU';   // 无 GPU 时回退
+          landmarker = await mod.HandLandmarker.createFromOptions(fileset, opts);
+        }
+      }
+    }catch(err){
+      // 常见于本机无 WebGL：不放弃手势，降级为纯 JS 追踪
+      console.warn('mediapipe unavailable, fallback to skin tracking', err);
+      simpleMode = true;
+      gLoading = false; gOn = true;
+      gBtn.classList.add('on');
+      setLabel('关闭手势');
+      gSay('已启用简易手势模式 · 把手放进画面');
+      loopGesture();
+      return;
+    }
+
+    gLoading = false; gOn = true;
+    gBtn.classList.add('on');
+    setLabel('关闭手势');
+    gSay('把手举到镜头前，移动手掌操控圣诞树');
+    loopGesture();
+  }
+
+  function loopGesture(){
+    if(!gOn) return;
+    if(!document.hidden && video.readyState >= 2){
+      const now = performance.now();
+      if(now - gLastDetect > 50){          // 约 20 次/秒，避免发热
+        gLastDetect = now;
+        if(simpleMode){
+          handleSimple();
+        }else if(landmarker){
+          try{ handleHands(landmarker.detectForVideo(video, now)); }catch(e){ /* 单帧失败忽略 */ }
+        }
+      }
+    }
+    drawOverlay();
+    gRaf = requestAnimationFrame(loopGesture);
+  }
+
+  function handleHands(res){
+    const lms = res && res.landmarks;
+    if(!lms || !lms.length){
+      lastLm = null;
+      gVel *= 0.9;
+      gTilt += (0 - gTilt) * 0.15;
+      gSay('未检测到手 · 把手放进画面');
+      return;
+    }
+    const pts = lms[0].map(p => ({ x:1 - p.x, y:p.y }));   // 镜像，和预览一致
+    lastLm = pts;
+    const w = pts[0], mid = pts[9];
+    const scale = Math.hypot(mid.x - w.x, mid.y - w.y) || 0.001;
+    const pinchD = Math.hypot(pts[4].x - pts[8].x, pts[4].y - pts[8].y) / scale;
+
+    sm.x += (pts[8].x - sm.x) * 0.14;
+    sm.y += (pts[8].y - sm.y) * 0.14;
+    sm.pinch += (Math.min(pinchD, 1.7) - sm.pinch) * 0.16;
+
+    gVel = (0.5 - sm.x) * 0.085;                                  // 左右移动 → 转向
+    gTilt = Math.max(-0.85, Math.min(0.85, (0.5 - sm.y) * 1.15)); // 上下移动 → 俯仰
+    gZoom = Math.max(0.85, Math.min(1.55, 1.55 - (sm.pinch - 0.16) * 0.95)); // 捏合 → 缩放
+
+    if(extendedCount(pts, scale) >= 4){
+      litBoost = Math.max(litBoost, 0.6);
+      gSay('张开手掌 · 点亮');
+    }else{
+      gSay('手势已连接 · 移动手掌旋转 / 拇指食指捏合缩放');
+    }
+  }
+
+  // —— 兜底方案：纯 JS 肤色追踪（无 WebGL / 模型不可用时自动降级）——
+  let simpleMode = false, lastBox = null;
+  const procCv = document.createElement('canvas');
+  procCv.width = 160; procCv.height = 120;
+  const pctx = procCv.getContext('2d', { willReadFrequently:true });
+  const clamp = (v,a,b)=> Math.max(a, Math.min(b, v));
+
+  function analyzeSkin(){
+    if(video.readyState < 2) return null;
+    pctx.save();
+    pctx.translate(procCv.width, 0);
+    pctx.scale(-1, 1);                        // 镜像：与用户看到的预览一致
+    pctx.drawImage(video, 0, 0, procCv.width, procCv.height);
+    pctx.restore();
+    const CW = procCv.width, CH = procCv.height;
+    const d = pctx.getImageData(0, 0, CW, CH).data;
+    let n = 0, sx = 0, sy = 0, minX = CW, maxX = -1, minY = CH, maxY = -1;
+    for(let y = 0; y < CH; y += 2){
+      for(let x = 0; x < CW; x += 2){
+        const i = (y*CW + x) * 4;
+        const r = d[i], g = d[i+1], b = d[i+2];
+        if(r > 95 && g > 40 && b > 20 && r > g && r > b &&
+           (r - Math.min(g,b)) > 15 && Math.abs(r - g) > 12){
+          n++; sx += x; sy += y;
+          if(x < minX) minX = x; if(x > maxX) maxX = x;
+          if(y < minY) minY = y; if(y > maxY) maxY = y;
+        }
+      }
+    }
+    if(n < 60 || maxX < minX) return null;
+    const bwS = (maxX - minX)/2 + 1, bhS = (maxY - minY)/2 + 1;
+    return {
+      cx: (sx/n)/CW, cy: (sy/n)/CH,
+      bw: (maxX - minX)/CW, bh: (maxY - minY)/CH,
+      fill: n / (bwS * bhS),
+      box: [minX/CW, minY/CH, maxX/CW, maxY/CH]
+    };
+  }
+
+  function handleSimple(){
+    const s = analyzeSkin();
+    if(!s){
+      lastBox = null; gVel *= 0.9; gTilt += (0 - gTilt)*0.15;
+      gSay('未检测到手 · 把手放进画面'); return;
+    }
+    lastBox = s.box;
+    sm.x += (s.cx - sm.x) * 0.14;
+    sm.y += (s.cy - sm.y) * 0.14;
+    gVel = (0.5 - sm.x) * 0.085;
+    gTilt = clamp((0.5 - sm.y) * 1.15, -0.85, 0.85);
+    gZoom = clamp(0.92 + (s.bh - 0.55) * 1.15, 0.85, 1.55);
+    if(s.fill > 0.60){ litBoost = Math.max(litBoost, 0.55); gSay('张开手掌 · 点亮'); }
+    else gSay('手势已连接 · 移动手掌旋转 / 靠近镜头放大');
+  }
+
+  function extendedCount(p, scale){
+    let n = 0; const w = p[0];
+    for(const [tip,pip] of [[8,6],[12,10],[16,14],[20,18]]){
+      const dt = Math.hypot(p[tip].x - w.x, p[tip].y - w.y);
+      const dp = Math.hypot(p[pip].x - w.x, p[pip].y - w.y);
+      if(dt > dp * 1.12) n++;
+    }
+    if(Math.hypot(p[4].x - p[9].x, p[4].y - p[9].y) > scale * 0.85) n++;
+    return n;
+  }
+
+  function drawOverlay(){
+    const w = overlay.width, h = overlay.height;
+    if(!w || !h) return;
+    oCtx.clearRect(0, 0, w, h);
+    if(lastBox){
+      const [a,b,c,d2] = lastBox;
+      oCtx.strokeStyle = 'rgba(245,210,152,.95)';
+      oCtx.lineWidth = Math.max(1.6, w/60);
+      oCtx.strokeRect(a*w, b*h, (c-a)*w, (d2-b)*h);
+      oCtx.fillStyle = 'rgba(247,195,214,.95)';
+      oCtx.beginPath();
+      oCtx.arc(((a+c)/2)*w, ((b+d2)/2)*h, Math.max(3, w/34), 0, 6.283);
+      oCtx.fill();
+      return;
+    }
+    if(!lastLm) return;
+    oCtx.lineCap = 'round';
+    oCtx.lineWidth = Math.max(1.5, w/90);
+    oCtx.strokeStyle = 'rgba(247,195,214,.85)';
+    for(const [a,b] of HAND_EDGES){
+      const A = lastLm[a], B = lastLm[b];
+      oCtx.beginPath(); oCtx.moveTo(A.x*w, A.y*h); oCtx.lineTo(B.x*w, B.y*h); oCtx.stroke();
+    }
+    oCtx.fillStyle = 'rgba(255,246,228,.95)';
+    for(const p of lastLm){
+      oCtx.beginPath(); oCtx.arc(p.x*w, p.y*h, Math.max(1.6, w/70), 0, 6.283); oCtx.fill();
+    }
+    oCtx.fillStyle = 'rgba(245,210,152,1)';
+    const tip = lastLm[8];
+    oCtx.beginPath(); oCtx.arc(tip.x*w, tip.y*h, Math.max(3, w/34), 0, 6.283); oCtx.fill();
+  }
+
+  gBtn.addEventListener('click', ()=>{
+    if(gOn) stopGesture(); else startGesture();
+  });
+
   // ---- 启动 ----
   resize();
   setupBloom();
-  window.addEventListener('resize', ()=>{ setupBloom(); });
+  window.addEventListener('resize', ()=>{ setupBloom(); if(gOn) syncOverlay(); });
   requestAnimationFrame(frame);
 })();
 </script>
