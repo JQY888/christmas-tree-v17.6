@@ -583,6 +583,25 @@
   function gSay(txt){ gStatusEl.textContent = txt; gStatusEl.classList.add('show'); }
   function setLabel(txt){ gLabel.textContent = txt; }
 
+  async function fetchProgress(url, onPct){
+    const res = await fetch(url);
+    if(!res.ok) throw new Error('HTTP ' + res.status + ' ' + url);
+    const total = +(res.headers.get('content-length') || 0);
+    if(!res.body || !res.body.getReader){
+      const b = await res.blob(); onPct(100); return b;
+    }
+    const reader = res.body.getReader();
+    const parts = []; let got = 0;
+    while(true){
+      const { done, value } = await reader.read();
+      if(done) break;
+      parts.push(value); got += value.length;
+      if(total) onPct(Math.min(99, got / total * 100));
+    }
+    onPct(100);
+    return new Blob(parts, { type:'application/octet-stream' });
+  }
+
   function syncOverlay(){
     const r = camWrap.getBoundingClientRect();
     const d = Math.min(window.devicePixelRatio || 1, 2);
@@ -645,15 +664,47 @@
     try{
       if(!landmarker){
         const mod = await import('./vision_bundle.js');
-        const fileset = await mod.FilesetResolver.forVisionTasks('.');
-        const base = { modelAssetPath:'./hand_landmarker.task', delegate:'GPU' };
-        const opts = { baseOptions: base, runningMode:'VIDEO', numHands:1,
-          minHandDetectionConfidence:0.55, minHandPresenceConfidence:0.55, minTrackingConfidence:0.55 };
+
+        // 带进度预取（GitHub Pages 在部分地区较慢，必须有真实百分比）
+        const simdOK = (()=>{
+          try{
+            return WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,26,11]));
+          }catch(e){ return false; }
+        })();
+        const upd = (p)=>{
+          const v = Math.round(p);
+          setLabel('下载模型 '+v+'%');
+          gSay('首次下载约 17MB（' + v + '%），完成后会缓存');
+        };
+        const modelBlob = await fetchProgress('./hand_landmarker.task', p => upd(p*0.45));
+        const wasmBlob  = await fetchProgress(simdOK ? './vision_wasm_internal.wasm' : './vision_wasm_nosimd_internal.wasm',
+                                              p => upd(45 + p*0.55));
+        const modelURL = URL.createObjectURL(modelBlob);
+        const wasmURL  = URL.createObjectURL(wasmBlob);
+        const fastSet = {
+          wasmLoaderPath: simdOK ? './vision_wasm_internal.js' : './vision_wasm_nosimd_internal.js',
+          wasmBinaryPath: wasmURL
+        };
+
+        const optsFor = (modelPath, delegate) => ({
+          baseOptions:{ modelAssetPath:modelPath, delegate },
+          runningMode:'VIDEO', numHands:1,
+          minHandDetectionConfidence:0.55, minHandPresenceConfidence:0.55, minTrackingConfidence:0.55
+        });
+        const tryCreate = async (fs, modelPath)=>{
+          try{
+            return await mod.HandLandmarker.createFromOptions(fs, optsFor(modelPath, 'GPU'));
+          }catch(e1){
+            return await mod.HandLandmarker.createFromOptions(fs, optsFor(modelPath, 'CPU'));
+          }
+        };
+
         try{
-          landmarker = await mod.HandLandmarker.createFromOptions(fileset, opts);
-        }catch(e1){
-          base.delegate = 'CPU';   // 无 GPU 时回退
-          landmarker = await mod.HandLandmarker.createFromOptions(fileset, opts);
+          landmarker = await tryCreate(fastSet, modelURL);
+        }catch(eBlob){
+          console.warn('blob fileset failed, retry plain', eBlob);
+          const plain = await mod.FilesetResolver.forVisionTasks('.');
+          landmarker = await tryCreate(plain, './hand_landmarker.task');
         }
       }
     }catch(err){
